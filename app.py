@@ -1,6 +1,8 @@
 """Pixel Art Generator. Графический интерфейс на Tkinter."""
 import os
-import sqlite3
+import psycopg
+import subprocess
+from server import connection_info
 import sys
 import tkinter as tk
 from dataclasses import replace
@@ -13,7 +15,6 @@ from storage import Library, ROOT
 
 PURPLE, INK, SOFT, LINE, PAPER = "#6946ed", "#212039", "#69677d", "#e4e3ec", "#f4f4fa"
 WHITE = "#ffffff"
-DEFAULT_DB = Path(os.getenv("LOCALAPPDATA") or Path.home())/"PixelArtGenerator"/"studio.sqlite3"
 SAMPLE = ROOT/"lighthouse.png"
 
 
@@ -31,7 +32,7 @@ def ghost():
 
 
 class Studio:
-    def __init__(self, root, database=DEFAULT_DB):
+    def __init__(self, root, database):
         self.root = root
         root.title("Pixel Art Generator")
         root.geometry(f"{min(1260,root.winfo_screenwidth()-24)}x{min(790,root.winfo_screenheight()-96)}")
@@ -165,7 +166,7 @@ class Studio:
                     defaultextension=ext,filetypes=[(self.kind,"*"+ext)])
                 if dest:
                     self.export(Path(dest))
-        except (ValueError,sqlite3.Error,OSError):
+        except (ValueError,psycopg.Error,OSError):
             self.toast("Операция не выполнена. Проверьте путь и права на запись.")
 
     def export(self,path):
@@ -452,13 +453,27 @@ class Studio:
 
 def main():
     root=tk.Tk()
+    root.title("Pixel Art Generator")
+    root.geometry("480x142")
+    root.resizable(False,False)
+    note=tk.Label(root,text="Запуск Pixel Art Generator\nПодключение к PostgreSQL…",
+                  font=("Segoe UI",15),fg=INK,bg=PAPER)
+    note.pack(fill="both",expand=True)
+    root.update()
     try:
-        Studio(root)
-    except (OSError,ValueError,sqlite3.Error) as err:
-        messagebox.showerror("Pixel Art",str(err))
-        root.destroy()
-        return
-    root.mainloop()
+        with connection_info() as dsn:
+            note.destroy()
+            root.resizable(True,True)
+            Studio(root,dsn)
+            root.deiconify()
+            root.mainloop()
+    except (OSError,ValueError,psycopg.Error,RuntimeError,subprocess.SubprocessError) as err:
+        messagebox.showerror("Pixel Art — PostgreSQL",str(err)[:900])
+    finally:
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
 
 
 if __name__=="__main__":

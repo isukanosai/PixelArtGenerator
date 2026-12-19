@@ -1,6 +1,8 @@
 """Запуск из папки проекта: python -m unittest -v"""
 import unittest
-import sqlite3
+import psycopg
+import uuid
+from server import connection_info
 from tempfile import TemporaryDirectory
 from io import BytesIO
 from pathlib import Path
@@ -12,13 +14,22 @@ from storage import Library, ROOT
 class Checks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.tmp=TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.server=connection_info(Path(cls.tmp.name))
+        cls.dsn=cls.server.__enter__()
+        cls.addClassCleanup(cls.server.__exit__,None,None,None)
         cls.raw=(ROOT/"lighthouse.png").read_bytes()
         cls.img=read_image(BytesIO(cls.raw))
 
     def setUp(self):
-        tmp=TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.lib=Library(Path(tmp.name)/"test.sqlite3")
+        name="px_test_"+uuid.uuid4().hex
+        self.lib=Library(self.dsn,name)
+        self.addCleanup(self.drop_test_schema)
+
+    def drop_test_schema(self):
+        with self.lib.session() as db:
+            db.execute("DROP SCHEMA "+self.lib.schema+" CASCADE")
 
     def add(self,title="Маяк"):
         opt=Settings()
@@ -26,7 +37,7 @@ class Checks(unittest.TestCase):
 
     def counts(self):
         with self.lib.session() as db:
-            return tuple(db.execute("SELECT COUNT(*) FROM "+t).fetchone()[0]
+            return tuple(db.execute("SELECT COUNT(*) FROM "+t).fetchone()["count"]
                          for t in ("images","projects","colors","exports"))
 
     def test_formats(self):
@@ -83,12 +94,12 @@ class Checks(unittest.TestCase):
         self.assertEqual((content,opt,title),(self.raw,Settings(),"Маяк"))
 
     def test_rollback(self):
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(psycopg.IntegrityError):
             self.add(" ")
         self.assertEqual(self.counts(),(0,0,0,0))
 
     def test_foreign_keys(self):
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(psycopg.IntegrityError):
             self.lib.log(999,"PNG",8)
 
     def test_cascade(self):
