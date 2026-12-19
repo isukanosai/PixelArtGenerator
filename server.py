@@ -64,7 +64,19 @@ def connection_info(home=None):
                 f.write(secrets.token_urlsafe(32)+"\n"+secrets.token_urlsafe(32)+"\n")
         with tempfile.TemporaryDirectory(dir=home) as tmp:
             tmp=Path(tmp)
-            pgtool(folder,"initdb","-D",tmp.name+"/data","--encoding=UTF8","--locale=C",
+            init_options=[]
+            # initdb для Windows вставляет путь share в SQL в системной кодировке.
+            # На время первого запуска даём ему копии входных файлов по пути ASCII.
+            if os.name=="nt" and not str(folder).isascii():
+                if not str(tmp).isascii():
+                    raise RuntimeError("Распакуйте комплект в папку с путём из латинских букв, например D:/PixelArt.")
+                inputs=tmp/"pgshare"
+                inputs.mkdir()
+                for source in (folder.parent/"share").iterdir():
+                    if source.is_file():
+                        shutil.copyfile(source,inputs/source.name)
+                init_options=["-L",str(inputs)]
+            pgtool(folder,"initdb",*init_options,"-D",tmp.name+"/data","--encoding=UTF8","--locale=C",
                    "--auth=scram-sha-256","-U","pixel_admin","--pwfile=local.key",cwd=home)
             (tmp/"data").rename(data)
     if not keyfile.is_file():
